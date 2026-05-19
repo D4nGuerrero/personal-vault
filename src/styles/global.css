@@ -1340,6 +1340,17 @@ input {
 }
 
 @media (max-width: 1024px) {
+  html,
+  body,
+  #root {
+    height: auto;
+    min-height: 100%;
+  }
+
+  body {
+    overflow: auto;
+  }
+
   .vault-layout {
     grid-template-columns: 1fr;
     height: auto;
@@ -1350,6 +1361,11 @@ input {
     height: auto;
     border-right: none;
     border-bottom: 1px solid var(--border);
+    overflow: visible;
+  }
+
+  .vault-main {
+    height: auto;
     overflow: visible;
   }
 }
