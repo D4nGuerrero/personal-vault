@@ -300,6 +300,9 @@ input {
   border-left: none;
   border-bottom: none;
   min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+
 }
 
 .brand-block {
@@ -482,6 +485,7 @@ input {
   border-top: 1px solid var(--border);
   display: grid;
   gap: 10px;
+  justify-self: end;
 }
 
 .sidebar-drive-header {
@@ -905,6 +909,11 @@ input {
   color: var(--text);
   background: transparent;
   border: 1px solid var(--border);
+}
+
+.ghost-button:hover {
+  background: var(--surface-soft);
+  border: dashed var(--accent) 1px;
 }
 
 .primary-button {

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { useDriveSyncStore } from '../../features/drive/store/useDriveSyncStore';
-import { useVaultStore } from '../../features/vault/store/useVaultStore';
-import { getCategoryVisualNode } from '../../features/vault/utils';
+import { useEffect, useRef, useState } from "react";
+import { useDriveSyncStore } from "../../features/drive/store/useDriveSyncStore";
+import { useVaultStore } from "../../features/vault/store/useVaultStore";
+import { getCategoryVisualNode } from "../../features/vault/utils";
 
 interface SidebarProps {
   activeCategoryId?: string;
@@ -13,7 +13,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
-  activeCategoryId = 'all',
+  activeCategoryId = "all",
   onSelectCategory,
   onNewCategory,
   onEditCategory,
@@ -31,7 +31,9 @@ export function Sidebar({
   const userProfile = useDriveSyncStore((state) => state.userProfile);
   const signIn = useDriveSyncStore((state) => state.signIn);
   const signOut = useDriveSyncStore((state) => state.signOut);
-  const [openCategoryMenuId, setOpenCategoryMenuId] = useState<string | null>(null);
+  const [openCategoryMenuId, setOpenCategoryMenuId] = useState<string | null>(
+    null,
+  );
   const sidebarRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -44,13 +46,13 @@ export function Sidebar({
       }
 
       const target = event.target as HTMLElement;
-      if (!target.closest('.category-menu-wrap')) {
+      if (!target.closest(".category-menu-wrap")) {
         setOpenCategoryMenuId(null);
       }
     }
 
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
   }, [openCategoryMenuId]);
 
   return (
@@ -65,8 +67,12 @@ export function Sidebar({
           <div className="sidebar-heading">Categories</div>
           <div className="category-list">
             <button
-              className={activeCategoryId === 'all' ? 'category-item active' : 'category-item'}
-              onClick={() => onSelectCategory?.('all')}
+              className={
+                activeCategoryId === "all"
+                  ? "category-item active"
+                  : "category-item"
+              }
+              onClick={() => onSelectCategory?.("all")}
               type="button"
             >
               <span className="category-visual">📂</span>
@@ -76,22 +82,33 @@ export function Sidebar({
             </button>
 
             {categories.map((category) => {
-              const count = entries.filter((entry) => entry.categoryId === category.id).length;
+              const count = entries.filter(
+                (entry) => entry.categoryId === category.id,
+              ).length;
               const visual = getCategoryVisualNode(category);
 
               return (
                 <div
-                  className={activeCategoryId === category.id ? 'category-item active' : 'category-item'}
+                  className={
+                    activeCategoryId === category.id
+                      ? "category-item active"
+                      : "category-item"
+                  }
                   key={category.id}
                   onClick={() => onSelectCategory?.(category.id)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') onSelectCategory?.(category.id);
+                    if (event.key === "Enter" || event.key === " ")
+                      onSelectCategory?.(category.id);
                   }}
                   role="button"
                   tabIndex={0}
                 >
                   <span className="category-visual">
-                    {visual.type === 'image' ? <img alt={category.name} src={visual.src} /> : visual.text}
+                    {visual.type === "image" ? (
+                      <img alt={category.name} src={visual.src} />
+                    ) : (
+                      visual.text
+                    )}
                   </span>
                   <span className="category-name">{category.name}</span>
                   <span className="category-count">{count}</span>
@@ -101,7 +118,9 @@ export function Sidebar({
                       className="category-action"
                       onClick={(event) => {
                         event.stopPropagation();
-                        setOpenCategoryMenuId((current) => (current === category.id ? null : category.id));
+                        setOpenCategoryMenuId((current) =>
+                          current === category.id ? null : category.id,
+                        );
                       }}
                       type="button"
                     >
@@ -142,7 +161,11 @@ export function Sidebar({
           </div>
 
           <div className="sidebar-actions">
-            <button className="ghost-button" onClick={onNewCategory} type="button">
+            <button
+              className="ghost-button"
+              onClick={onNewCategory}
+              type="button"
+            >
               New Category
             </button>
           </div>
@@ -151,7 +174,11 @@ export function Sidebar({
 
       <div className="sidebar-drive">
         <div className="sidebar-drive-header">
-          <strong>{isSignedIn ? 'Google Drive connected' : 'Google Drive not connected'}</strong>
+          <strong>
+            {isSignedIn
+              ? "Google Drive connected"
+              : "Google Drive not connected"}
+          </strong>
           <span>{fileName ? `File: ${fileName}` : status}</span>
         </div>
 
@@ -165,24 +192,33 @@ export function Sidebar({
               onClick={() => void signIn()}
               type="button"
             >
-              {isBusy ? 'Connecting...' : 'Sign In to Google'}
+              {isBusy ? "Connecting..." : "Sign In to Google"}
             </button>
           ) : (
             <>
               <div className="sidebar-user-card">
                 {userProfile?.picture ? (
-                  <img alt={userProfile.name} className="sidebar-user-avatar" src={userProfile.picture} />
+                  <img
+                    alt={userProfile.name}
+                    className="sidebar-user-avatar"
+                    src={userProfile.picture}
+                  />
                 ) : (
                   <div className="sidebar-user-avatar sidebar-user-avatar-fallback">
-                    {userProfile?.name?.slice(0, 1).toUpperCase() ?? 'G'}
+                    {userProfile?.name?.slice(0, 1).toUpperCase() ?? "G"}
                   </div>
                 )}
                 <div className="sidebar-user-meta">
-                  <strong>{userProfile?.name ?? 'Google account'}</strong>
-                  <span>{userProfile?.email ?? 'Signed in'}</span>
+                  <strong>{userProfile?.name ?? "Google account"}</strong>
+                  <span>{userProfile?.email ?? "Signed in"}</span>
                 </div>
               </div>
-              <button className="ghost-button" disabled={isBusy} onClick={signOut} type="button">
+              <button
+                className="ghost-button"
+                disabled={isBusy}
+                onClick={signOut}
+                type="button"
+              >
                 Sign Out
               </button>
             </>
@@ -191,7 +227,8 @@ export function Sidebar({
 
         {!isConfigured ? (
           <p className="sidebar-drive-help">
-            Add <code>VITE_GOOGLE_CLIENT_ID</code> and <code>VITE_GOOGLE_API_KEY</code> to enable sync.
+            Add <code>VITE_GOOGLE_CLIENT_ID</code> and{" "}
+            <code>VITE_GOOGLE_API_KEY</code> to enable sync.
           </p>
         ) : null}
       </div>
