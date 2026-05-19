@@ -1,0 +1,14 @@
+node_modules/
+dist/
+
+# local environment files
+.env
+.env.*
+!.env.example
+
+# build caches
+*.tsbuildinfo
+.vite/
+
+# OS files
+.DS_Store
