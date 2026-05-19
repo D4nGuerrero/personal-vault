@@ -9,6 +9,7 @@ interface SidebarProps {
   onNewCategory?: () => void;
   onEditCategory?: (categoryId: string) => void;
   onDeleteCategory?: (categoryId: string, label: string) => void;
+  cacheModeLabel?: string | null;
   showCategories?: boolean;
 }
 
@@ -18,6 +19,7 @@ export function Sidebar({
   onNewCategory,
   onEditCategory,
   onDeleteCategory,
+  cacheModeLabel,
   showCategories = false,
 }: SidebarProps) {
   const categories = useVaultStore((state) => state.categories);
@@ -177,9 +179,9 @@ export function Sidebar({
           <strong>
             {isSignedIn
               ? "Google Drive connected"
-              : "Google Drive not connected"}
+              : "Local cache mode"}
           </strong>
-          <span>{fileName ? `File: ${fileName}` : status}</span>
+          <span>{isSignedIn ? (fileName ? `File: ${fileName}` : status) : (cacheModeLabel ?? status)}</span>
         </div>
 
         {error ? <p className="sidebar-drive-error">{error}</p> : null}
