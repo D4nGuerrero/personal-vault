@@ -41,79 +41,92 @@ export function CategoryModal({ initialCategory, onClose, onSave }: CategoryModa
   }
 
   return (
-    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="modal compact-modal">
-        <div className="modal-title-row">
-          <h3>{initialCategory ? 'Edit Category' : 'New Category'}</h3>
-          <button className="icon-button" onClick={onClose} type="button">
+    <div
+      className="category-modal-overlay"
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div className="category-modal-shell">
+        <div className="modal-title">
+          <span>{initialCategory ? 'Edit Category' : 'New Category'}</span>
+          <button className="close-btn" onClick={onClose} type="button">
             ✕
           </button>
         </div>
 
-        <label className="field-label">
-          Category Name
-          <input value={name} onChange={(event) => setName(event.target.value)} />
-        </label>
-
-        <div className="field-label">Category Visual</div>
-        <div className="choice-row">
-          <label className="choice-card">
-            <input checked={mode === 'icon'} onChange={() => setMode('icon')} type="radio" />
-            <span>Icon</span>
-          </label>
-          <label className="choice-card">
-            <input checked={mode === 'image'} onChange={() => setMode('image')} type="radio" />
-            <span>Custom Image</span>
-          </label>
+        <div className="form-group">
+          <label className="form-label">Category Name</label>
+          <input
+            className="form-input"
+            placeholder="e.g. Insurance, Subscriptions..."
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
         </div>
 
-        {mode === 'icon' ? (
-          <div className="stack gap-sm">
-            <input
-              className="text-input"
-              maxLength={8}
-              placeholder="Paste an emoji or short icon"
-              value={icon}
-              onChange={(event) => setIcon(event.target.value)}
-            />
-            <div className="emoji-grid-react">
-              {EMOJIS.map((emoji) => (
-                <button
-                  className={emoji === icon ? 'emoji-option active' : 'emoji-option'}
-                  key={emoji}
-                  onClick={() => setIcon(emoji)}
-                  type="button"
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
+        <div className="form-group">
+          <label className="form-label">Category Visual</label>
+          <div className="cat-mode-row">
+            <label className="cat-mode-opt">
+              <input checked={mode === 'icon'} onChange={() => setMode('icon')} type="radio" />
+              <span>Icon</span>
+            </label>
+            <label className="cat-mode-opt">
+              <input checked={mode === 'image'} onChange={() => setMode('image')} type="radio" />
+              <span>Custom Image</span>
+            </label>
           </div>
-        ) : (
-          <div className="stack gap-sm">
-            <input
-              accept="image/*"
-              className="text-input"
-              onChange={(event) => handleImagePick(event.target.files?.[0])}
-              type="file"
-            />
-            {image ? (
-              <div className="category-preview image">
-                <img alt="Category preview" src={image} />
+
+          {mode === 'icon' ? (
+            <div className="cat-visual-panel">
+              <input
+                className="cat-upload-input"
+                maxLength={8}
+                placeholder="Paste an emoji or short icon"
+                value={icon}
+                onChange={(event) => setIcon(event.target.value)}
+              />
+              <div className="emoji-grid">
+                {EMOJIS.map((emoji) => (
+                  <button
+                    className={emoji === icon ? 'emoji-opt selected' : 'emoji-opt'}
+                    key={emoji}
+                    onClick={() => setIcon(emoji)}
+                    type="button"
+                  >
+                    {emoji}
+                  </button>
+                ))}
               </div>
+              <div className="cat-help">Paste an emoji or pick one below.</div>
+            </div>
+          ) : (
+            <div className="cat-visual-panel">
+              <div className="cat-upload-box">
+                <input
+                  accept="image/*"
+                  className="cat-upload-input"
+                  onChange={(event) => handleImagePick(event.target.files?.[0])}
+                  type="file"
+                />
+                <div className="cat-help">Upload a small square image for the category.</div>
+              </div>
+            </div>
+          )}
+
+          <div className="cat-preview">
+            {mode === 'image' ? (
+              image ? <img alt="Category preview" src={image} /> : null
             ) : (
-              <div className="category-preview">Upload a small image</div>
+              <div className="cat-preview-text">{icon || EMOJIS[0] || '📁'}</div>
             )}
           </div>
-        )}
+        </div>
 
-        {mode === 'icon' && <div className="category-preview">{icon || EMOJIS[0] || '📁'}</div>}
-
-        <div className="modal-actions">
-          <button className="ghost-button" onClick={onClose} type="button">
+        <div className="modal-footer">
+          <button className="btn-ghost" onClick={onClose} type="button">
             Cancel
           </button>
-          <button className="primary-button" onClick={handleSubmit} type="button">
+          <button className="btn-primary" onClick={handleSubmit} type="button">
             {initialCategory ? 'Save Changes' : 'Create'}
           </button>
         </div>

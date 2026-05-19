@@ -162,7 +162,7 @@ export function Sidebar({
 
           <div className="sidebar-actions">
             <button
-              className="ghost-button"
+              className="sidebar-add-button"
               onClick={onNewCategory}
               type="button"
             >
