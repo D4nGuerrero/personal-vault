@@ -45,8 +45,21 @@ interface SyncMeta {
   accountId: string | null;
 }
 
+export interface Toast {
+  id: number;
+  tone: 'error' | 'success' | 'info';
+  message: string;
+  actionLabel?: string;
+  action?: () => void;
+}
+
 interface SyncState {
   isConfigured: boolean;
+  /** Ids of entries/categories with an edit still being written to Dropbox. */
+  pendingIds: Record<string, number>;
+  toasts: Toast[];
+  pushToast: (toast: Omit<Toast, 'id'>) => number;
+  dismissToast: (id: number) => void;
   isSignedIn: boolean;
   phase: SyncPhase;
   message: string;
@@ -58,9 +71,18 @@ interface SyncState {
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   checkForUpdates: (reason?: 'open' | 'focus' | 'manual' | 'edit') => Promise<void>;
-  commit: (op: VaultOp) => Promise<boolean>;
-  /** Returns true when edits are allowed right now (signed in, reachable, up to date). */
-  ensureCanEdit: () => Promise<boolean>;
+  /**
+   * Optimistic edit: applies the change to the UI immediately and writes it to
+   * Dropbox in the background. Returns false (and changes nothing) when editing
+   * is blocked: signed out, offline, or sync not set up.
+   */
+  commit: (op: VaultOp) => boolean;
+  /** Resolves once every queued background write/pull has finished. */
+  whenIdle: () => Promise<void>;
+  /** Returns true when edits are allowed right now; otherwise explains why (or starts sign-in). */
+  ensureCanEdit: () => boolean;
+  /** Same checks as ensureCanEdit, without side effects. */
+  ensureCanEditSilently: () => boolean;
 }
 
 function readSyncMeta(): SyncMeta {
@@ -81,9 +103,59 @@ function getLocalDocument(): VaultDocument {
   return useVaultStore.getState().getDocument();
 }
 
-async function setLocalDocument(document: VaultDocument) {
+interface PendingOp {
+  op: VaultOp;
+}
+
+/** Last document known to match Dropbox. The UI shows this plus any pending (optimistic) ops. */
+let confirmedDocument: VaultDocument | null = null;
+let pendingOps: PendingOp[] = [];
+
+function baseDocument(): VaultDocument {
+  return confirmedDocument ?? getLocalDocument();
+}
+
+/** Re-renders the vault as: confirmed Dropbox state + edits still being saved. */
+function renderLocal() {
+  const document = pendingOps.reduce((doc, pending) => applyOp(doc, pending.op), baseDocument());
   useVaultStore.getState().setDocument({ categories: document.categories, entries: document.entries });
-  await writeCachedVaultDocument(document);
+  void writeCachedVaultDocument(document).catch(() => undefined);
+}
+
+async function setLocalDocument(document: VaultDocument) {
+  confirmedDocument = { categories: document.categories, entries: document.entries };
+  renderLocal();
+}
+
+export function opTargetId(op: VaultOp): string {
+  switch (op.type) {
+    case 'upsertEntry':
+      return op.entry.id;
+    case 'upsertCategory':
+      return op.category.id;
+    default:
+      return op.id;
+  }
+}
+
+function describeOp(op: VaultOp): string {
+  switch (op.type) {
+    case 'upsertEntry':
+      return `“${op.entry.label}”`;
+    case 'upsertCategory':
+      return `“${op.category.name}”`;
+    case 'deleteEntry':
+      return 'the deletion';
+    case 'deleteCategory':
+      return 'the category deletion';
+  }
+}
+
+class UnresolvedConflictError extends Error {
+  constructor() {
+    super('Dropbox changed again while saving.');
+    this.name = 'UnresolvedConflictError';
+  }
 }
 
 function backupName() {
@@ -101,6 +173,7 @@ function exclusive<T>(task: () => Promise<T>): Promise<T> {
 let startPromise: Promise<void> | null = null;
 let detachListeners: (() => void) | null = null;
 let lastFocusCheck = 0;
+let toastCounter = 0;
 
 export const useSyncStore = create<SyncState>((set, get) => {
   function markSynced(rev: string, phase: SyncPhase, message: string) {
@@ -125,7 +198,7 @@ export const useSyncStore = create<SyncState>((set, get) => {
   /** First connection of this device (or a different account): migrate local data. */
   async function connectAndMigrate() {
     set({ phase: 'syncing', message: 'Connecting to Dropbox…', error: null });
-    const local = getLocalDocument();
+    const local = baseDocument();
     const remote = await downloadVault();
 
     if (!remote) {
@@ -153,7 +226,7 @@ export const useSyncStore = create<SyncState>((set, get) => {
     markSynced(remote.rev, 'pulled', `Kept the Dropbox version. This device's old copy was saved to ${backupPath}.`);
   }
 
-  async function pullIfChanged() {
+  async function pullIfChanged(reason: string) {
     const meta = readSyncMeta();
     const auth = readStoredAuth();
     if (!meta.rev || (auth?.accountId && meta.accountId && auth.accountId !== meta.accountId)) {
@@ -162,11 +235,24 @@ export const useSyncStore = create<SyncState>((set, get) => {
     }
 
     set({ phase: 'syncing', message: 'Checking Dropbox for changes…', error: null });
+
+    if (reason === 'open') {
+      // On open, always load the Dropbox copy: it also discards any optimistic edit
+      // that was still unsaved when the app was last closed.
+      const remote = await downloadVault();
+      if (remote) {
+        await setLocalDocument(remote.document);
+        if (remote.rev === meta.rev) markSynced(remote.rev, 'synced', 'Up to date with Dropbox.');
+        else markSynced(remote.rev, 'pulled', 'Newer version pulled from Dropbox.');
+        return;
+      }
+    }
+
     const remoteRev = await getVaultRev();
 
     if (remoteRev === null) {
       // The file was deleted from Dropbox; restore it from the last synced copy.
-      const { rev } = await uploadVault(getLocalDocument(), null);
+      const { rev } = await uploadVault(baseDocument(), null);
       markSynced(rev, 'synced', 'The Dropbox file was missing, so it was recreated from this device.');
       return;
     }
@@ -195,7 +281,12 @@ export const useSyncStore = create<SyncState>((set, get) => {
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);
     window.addEventListener('online', onVisible);
+    const onOffline = () => {
+      if (get().isSignedIn) set({ phase: 'offline', message: 'Offline: read-only until Dropbox is reachable.' });
+    };
+    window.addEventListener('offline', onOffline);
     detachListeners = () => {
+      window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
       window.removeEventListener('online', onVisible);
@@ -203,7 +294,88 @@ export const useSyncStore = create<SyncState>((set, get) => {
     };
   }
 
+  function setPending(id: string, delta: number) {
+    const pendingIds = { ...get().pendingIds };
+    const next = (pendingIds[id] ?? 0) + delta;
+    if (next > 0) pendingIds[id] = next;
+    else delete pendingIds[id];
+    set({ pendingIds });
+  }
+
+  async function writePendingOp(pending: PendingOp) {
+    const id = opTargetId(pending.op);
+    const finish = () => {
+      pendingOps = pendingOps.filter((item) => item !== pending);
+      setPending(id, -1);
+    };
+
+    try {
+      if (!get().isSignedIn) throw new DropboxAuthExpiredError();
+      set({ phase: 'syncing', message: 'Saving to Dropbox…', error: null });
+      const meta = readSyncMeta();
+      let next = applyOp(baseDocument(), pending.op);
+      let rev: string;
+      let pulledNewer = false;
+
+      try {
+        ({ rev } = await uploadVault(next, meta.rev));
+      } catch (error) {
+        if (!(error instanceof DropboxConflictError)) throw error;
+        // Someone else saved first: pull their version, re-apply this edit, retry once.
+        const remote = await downloadVault();
+        if (remote) confirmedDocument = remote.document;
+        next = applyOp(remote?.document ?? baseDocument(), pending.op);
+        try {
+          ({ rev } = await uploadVault(next, remote?.rev ?? null));
+        } catch (retryError) {
+          if (retryError instanceof DropboxConflictError && remote) {
+            markSynced(remote.rev, 'pulled', 'Newer version pulled from Dropbox.');
+            throw new UnresolvedConflictError();
+          }
+          throw retryError;
+        }
+        pulledNewer = true;
+      }
+
+      finish();
+      confirmedDocument = next;
+      renderLocal();
+      markSynced(
+        rev,
+        pulledNewer ? 'pulled' : 'synced',
+        pulledNewer ? 'Newer version pulled from Dropbox and your edit was added on top.' : 'Saved to Dropbox.',
+      );
+    } catch (error) {
+      // Roll back: drop this edit and re-render from the confirmed Dropbox state.
+      finish();
+      renderLocal();
+      handleFailure(error, 'Could not save to Dropbox.');
+      const what = describeOp(pending.op);
+      if (error instanceof DropboxAuthExpiredError) {
+        get().pushToast({ tone: 'error', message: `Couldn’t save ${what}: signed out of Dropbox.`, actionLabel: 'Sign in', action: () => void get().signIn() });
+      } else if (error instanceof DropboxNetworkError) {
+        set({ error: null });
+        get().pushToast({ tone: 'error', message: `Couldn’t save ${what}: you’re offline. Changes were undone.`, actionLabel: 'Retry', action: () => get().commit(pending.op) });
+      } else if (error instanceof UnresolvedConflictError) {
+        set({ error: null });
+        get().pushToast({ tone: 'error', message: `Dropbox changed while saving ${what}. Loaded the latest version.`, actionLabel: 'Retry', action: () => get().commit(pending.op) });
+      } else {
+        get().pushToast({ tone: 'error', message: `Couldn’t save ${what}. Changes were undone.`, actionLabel: 'Retry', action: () => get().commit(pending.op) });
+      }
+    }
+  }
+
   return {
+    pendingIds: {},
+    toasts: [],
+    pushToast: (toast) => {
+      toastCounter += 1;
+      const id = toastCounter;
+      set({ toasts: [...get().toasts.slice(-2), { ...toast, id }] });
+      return id;
+    },
+    dismissToast: (id) => set({ toasts: get().toasts.filter((toast) => toast.id !== id) }),
+    whenIdle: () => exclusive(async () => undefined),
     isConfigured: isDropboxConfigured(),
     isSignedIn: false,
     phase: isDropboxConfigured() ? 'signed-out' : 'unconfigured',
@@ -221,6 +393,7 @@ export const useSyncStore = create<SyncState>((set, get) => {
 
         const cached = await readCachedVaultDocument().catch(() => null);
         if (cached) useVaultStore.getState().setDocument(cached);
+        confirmedDocument = getLocalDocument();
 
         if (!isDropboxConfigured()) {
           set({
@@ -257,7 +430,9 @@ export const useSyncStore = create<SyncState>((set, get) => {
 
     signIn: async () => {
       if (!isDropboxConfigured()) {
-        set({ error: 'Missing VITE_DROPBOX_APP_KEY.' });
+        const message = 'Dropbox sign-in isn’t set up in this build (the app key is missing).';
+        set({ error: message });
+        get().pushToast({ tone: 'error', message });
         return;
       }
       set({ phase: 'syncing', message: 'Opening Dropbox sign-in…', error: null });
@@ -287,80 +462,70 @@ export const useSyncStore = create<SyncState>((set, get) => {
       await exclusive(async () => {
         if (!get().isSignedIn) return;
         try {
-          await pullIfChanged();
+          await pullIfChanged(reason);
         } catch (error) {
           handleFailure(error, reason === 'open' ? 'Could not load the vault from Dropbox.' : 'Could not check Dropbox for changes.');
         }
       });
     },
 
-    ensureCanEdit: async () => {
-      if (!get().isSignedIn) {
-        await get().signIn();
+    ensureCanEdit: () => {
+      const { isSignedIn, phase, isConfigured } = get();
+      if (!isConfigured) {
+        void get().signIn(); // shows the "not set up" error
         return false;
       }
-      // Make sure we are editing the latest version before opening a form.
-      await get().checkForUpdates('edit');
-      const { phase, isSignedIn } = get();
-      return isSignedIn && phase !== 'offline' && phase !== 'error';
+      if (!isSignedIn) {
+        void get().signIn();
+        return false;
+      }
+      const offline = phase === 'offline' || (typeof navigator !== 'undefined' && navigator.onLine === false);
+      if (offline) {
+        get().pushToast({ tone: 'info', message: 'You’re offline, so the vault is read-only right now.' });
+        void get().checkForUpdates('edit');
+        return false;
+      }
+      // Refresh in the background so the form is based on the latest copy.
+      void get().checkForUpdates('edit');
+      return true;
     },
 
-    commit: (op) =>
-      exclusive(async () => {
-        if (!get().isSignedIn) {
-          set({ error: 'Sign in to Dropbox to edit.' });
-          return false;
+    ensureCanEditSilently: () => {
+      const { isSignedIn, phase, isConfigured } = get();
+      if (!isConfigured || !isSignedIn) return false;
+      return !(phase === 'offline' || (typeof navigator !== 'undefined' && navigator.onLine === false));
+    },
+
+    commit: (op) => {
+      if (!get().ensureCanEditSilently()) {
+        const { isConfigured, isSignedIn } = get();
+        if (!isConfigured || !isSignedIn) {
+          get().pushToast({
+            tone: 'error',
+            message: 'Sign in to Dropbox to save changes.',
+            actionLabel: isConfigured ? 'Sign in' : undefined,
+            action: isConfigured ? () => void get().signIn() : undefined,
+          });
+        } else {
+          get().pushToast({ tone: 'info', message: 'You’re offline, so the vault is read-only right now.' });
         }
-
-        set({ phase: 'syncing', message: 'Saving to Dropbox…', error: null });
-        const meta = readSyncMeta();
-        let next = applyOp(getLocalDocument(), op);
-
-        try {
-          let result: { rev: string };
-          let pulledNewer = false;
-          try {
-            result = await uploadVault(next, meta.rev);
-          } catch (error) {
-            if (!(error instanceof DropboxConflictError)) throw error;
-            // Someone else saved first: pull their version, re-apply this edit, retry once.
-            const remote = await downloadVault();
-            next = applyOp(remote?.document ?? getLocalDocument(), op);
-            try {
-              result = await uploadVault(next, remote?.rev ?? null);
-            } catch (retryError) {
-              if (retryError instanceof DropboxConflictError && remote) {
-                await setLocalDocument(remote.document);
-                markSynced(remote.rev, 'pulled', 'Newer version pulled from Dropbox.');
-                set({ error: 'Dropbox changed again while saving. Your edit was not saved; please try again.' });
-                return false;
-              }
-              throw retryError;
-            }
-            pulledNewer = true;
-          }
-
-          await setLocalDocument(next);
-          markSynced(
-            result.rev,
-            pulledNewer ? 'pulled' : 'synced',
-            pulledNewer ? 'Newer version pulled from Dropbox and your edit was added on top.' : 'Saved to Dropbox.',
-          );
-          return true;
-        } catch (error) {
-          handleFailure(error, 'Could not save to Dropbox. Your edit was not saved.');
-          if (error instanceof DropboxNetworkError) {
-            set({ error: 'You are offline, so the edit was not saved. Try again when you are back online.' });
-          }
-          return false;
-        }
-      }),
+        return false;
+      }
+      const pending: PendingOp = { op };
+      pendingOps = [...pendingOps, pending];
+      setPending(opTargetId(op), 1);
+      renderLocal();
+      void exclusive(() => writePendingOp(pending));
+      return true;
+    },
   };
 });
 
 /** Test helper: forget module-level state between tests. */
 export function __resetSyncModuleForTests() {
   startPromise = null;
+  confirmedDocument = null;
+  pendingOps = [];
   detachListeners?.();
   queue = Promise.resolve();
   lastFocusCheck = 0;

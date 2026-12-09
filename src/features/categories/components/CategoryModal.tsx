@@ -1,23 +1,26 @@
+import { ImagePlus } from 'lucide-react';
 import { useState } from 'react';
+import { CATEGORY_ICONS, iconKeyFor } from '../../../components/ui/iconMap';
+import { Modal } from '../../../components/ui/Modal';
 import type { VaultCategory } from '../../vault/types';
 
-const EMOJIS = ['🏎️', '🚗', '🚙', '🏠', '💧', '⚡', '📄', '💳', '🔐', '📱', '🩺', '🏦', '📦', '🎓', '📶', '🌐', '🔑', '💡', '📋', '🛡️', '✈️', '🏋️', '🎮', '📷'];
+const ICON_KEYS = Object.keys(CATEGORY_ICONS);
 
 interface CategoryModalProps {
   initialCategory?: VaultCategory | null;
   onClose: () => void;
-  onSave: (category: VaultCategory) => void;
+  /** Returns true when the save was accepted (the dialog then closes). */
+  onSave: (category: VaultCategory) => boolean;
 }
 
 export function CategoryModal({ initialCategory, onClose, onSave }: CategoryModalProps) {
   const [name, setName] = useState(initialCategory?.name ?? '');
   const [mode, setMode] = useState<'icon' | 'image'>(initialCategory?.visual.type ?? 'icon');
-  const [icon, setIcon] = useState(
-    initialCategory?.visual.type === 'icon' ? initialCategory.visual.value : EMOJIS[0],
+  const [iconKey, setIconKey] = useState(
+    (initialCategory?.visual.type === 'icon' && iconKeyFor(initialCategory.visual.value)) || 'folder',
   );
-  const [image, setImage] = useState(
-    initialCategory?.visual.type === 'image' ? initialCategory.visual.value : '',
-  );
+  const [image, setImage] = useState(initialCategory?.visual.type === 'image' ? initialCategory.visual.value : '');
+  const [touched, setTouched] = useState(false);
 
   function handleImagePick(file?: File) {
     if (!file) return;
@@ -28,109 +31,98 @@ export function CategoryModal({ initialCategory, onClose, onSave }: CategoryModa
     reader.readAsDataURL(file);
   }
 
-  function handleSubmit() {
+  function handleSubmit(close: () => void) {
+    setTouched(true);
     if (!name.trim()) return;
     if (mode === 'image' && !image) return;
 
-    onSave({
+    const accepted = onSave({
       id: initialCategory?.id ?? '',
       name: name.trim(),
       isPlate: /plate|license/i.test(name),
-      visual: mode === 'image' ? { type: 'image', value: image } : { type: 'icon', value: icon || EMOJIS[0] || '📁' },
+      visual: mode === 'image' ? { type: 'image', value: image } : { type: 'icon', value: `lucide:${iconKey}` },
     });
+    if (accepted) close();
   }
 
   return (
-    <div
-      className="category-modal-overlay"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <div className="category-modal-shell">
-        <div className="modal-title">
-          <span>{initialCategory ? 'Edit Category' : 'New Category'}</span>
-          <button className="close-btn" onClick={onClose} type="button">
-            ✕
-          </button>
-        </div>
-
-        <div className="form-group">
-          <label className="form-label">Category Name</label>
-          <input
-            className="form-input"
-            placeholder="e.g. Insurance, Subscriptions..."
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </div>
-
-        <div className="form-group">
-          <label className="form-label">Category Visual</label>
-          <div className="cat-mode-row">
-            <label className="cat-mode-opt">
-              <input checked={mode === 'icon'} onChange={() => setMode('icon')} type="radio" />
-              <span>Icon</span>
-            </label>
-            <label className="cat-mode-opt">
-              <input checked={mode === 'image'} onChange={() => setMode('image')} type="radio" />
-              <span>Custom Image</span>
-            </label>
-          </div>
-
-          {mode === 'icon' ? (
-            <div className="cat-visual-panel">
+    <Modal onClose={onClose} title={initialCategory ? 'Edit category' : 'New category'}>
+      {(close) => (
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleSubmit(close);
+          }}
+        >
+          <div className="form-scroll">
+            <label className="field">
+              <span className="field-label">Name</span>
               <input
-                className="cat-upload-input"
-                maxLength={8}
-                placeholder="Paste an emoji or short icon"
-                value={icon}
-                onChange={(event) => setIcon(event.target.value)}
+                aria-invalid={touched && !name.trim()}
+                placeholder="e.g. Insurance, Subscriptions"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
               />
-              <div className="emoji-grid">
-                {EMOJIS.map((emoji) => (
-                  <button
-                    className={emoji === icon ? 'emoji-opt selected' : 'emoji-opt'}
-                    key={emoji}
-                    onClick={() => setIcon(emoji)}
-                    type="button"
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
-              <div className="cat-help">Paste an emoji or pick one below.</div>
-            </div>
-          ) : (
-            <div className="cat-visual-panel">
-              <div className="cat-upload-box">
-                <input
-                  accept="image/*"
-                  className="cat-upload-input"
-                  onChange={(event) => handleImagePick(event.target.files?.[0])}
-                  type="file"
-                />
-                <div className="cat-help">Upload a small square image for the category.</div>
-              </div>
-            </div>
-          )}
+              {touched && !name.trim() ? <span className="field-error">Give the category a name.</span> : null}
+            </label>
 
-          <div className="cat-preview">
-            {mode === 'image' ? (
-              image ? <img alt="Category preview" src={image} /> : null
+            <div className="field">
+              <span className="field-label">Look</span>
+              <div aria-label="Category look" className="segmented" role="radiogroup">
+                <label className={`segment${mode === 'icon' ? ' active' : ''}`}>
+                  <input checked={mode === 'icon'} onChange={() => setMode('icon')} type="radio" />
+                  Icon
+                </label>
+                <label className={`segment${mode === 'image' ? ' active' : ''}`}>
+                  <input checked={mode === 'image'} onChange={() => setMode('image')} type="radio" />
+                  Image
+                </label>
+              </div>
+            </div>
+
+            {mode === 'icon' ? (
+              <div aria-label="Icon" className="icon-grid" role="radiogroup">
+                {ICON_KEYS.map((key) => {
+                  const Icon = CATEGORY_ICONS[key];
+                  return (
+                    <button
+                      aria-checked={key === iconKey}
+                      aria-label={key.replace('-', ' ')}
+                      className={`icon-choice${key === iconKey ? ' selected' : ''}`}
+                      key={key}
+                      onClick={() => setIconKey(key)}
+                      role="radio"
+                      type="button"
+                    >
+                      <Icon size={20} strokeWidth={1.75} />
+                    </button>
+                  );
+                })}
+              </div>
             ) : (
-              <div className="cat-preview-text">{icon || EMOJIS[0] || '📁'}</div>
+              <label className="upload-box">
+                {image ? (
+                  <img alt="Category preview" className="upload-preview" src={image} />
+                ) : (
+                  <ImagePlus aria-hidden size={22} strokeWidth={1.75} />
+                )}
+                <span>{image ? 'Choose a different image' : 'Choose a small square image'}</span>
+                <input accept="image/*" className="visually-hidden" onChange={(event) => handleImagePick(event.target.files?.[0])} type="file" />
+              </label>
             )}
           </div>
-        </div>
 
-        <div className="modal-footer">
-          <button className="btn-ghost" onClick={onClose} type="button">
-            Cancel
-          </button>
-          <button className="btn-primary" onClick={handleSubmit} type="button">
-            {initialCategory ? 'Save Changes' : 'Create'}
-          </button>
-        </div>
-      </div>
-    </div>
+          <div className="dialog-actions">
+            <button className="btn btn-secondary" onClick={close} type="button">
+              Cancel
+            </button>
+            <button className="btn btn-primary" type="submit">
+              {initialCategory ? 'Save changes' : 'Create category'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
   );
 }

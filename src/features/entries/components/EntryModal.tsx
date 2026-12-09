@@ -1,4 +1,6 @@
+import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Modal } from "../../../components/ui/Modal";
 import type { VaultCategory, VaultEntry, VaultField } from "../../vault/types";
 import {
   DEFAULT_PLATE_IMAGE,
@@ -12,7 +14,8 @@ interface EntryModalProps {
   initialEntry?: VaultEntry | null;
   defaultCategoryId?: string;
   onClose: () => void;
-  onSave: (entry: VaultEntry) => void;
+  /** Returns true when the save was accepted (the dialog then closes). */
+  onSave: (entry: VaultEntry) => boolean;
 }
 
 export function EntryModal({
@@ -65,10 +68,13 @@ export function EntryModal({
     );
   }
 
-  function handleSubmit() {
+  const [touched, setTouched] = useState(false);
+
+  function handleSubmit(close: () => void) {
+    setTouched(true);
     if (!label.trim()) return;
 
-    onSave({
+    const accepted = onSave({
       id: initialEntry?.id ?? "",
       categoryId,
       label: label.trim(),
@@ -77,149 +83,123 @@ export function EntryModal({
       plateNumber: effectiveShowPlate ? sanitizePlate(plateNumber) : "",
       plateImage,
       showPlate: effectiveShowPlate,
-      createdAt: initialEntry?.createdAt ?? Date.now(),
+      createdAt: initialEntry?.createdAt ?? 0, // set on save
     });
+    if (accepted) close();
   }
 
   return (
-    <div
-      className="overlay"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <div className="modal">
-        <div className="modal-title-row">
-          <h3>{initialEntry ? "Edit Entry" : "Add Entry"}</h3>
-          <button className="icon-button" onClick={onClose} type="button">
-            ✕
-          </button>
-        </div>
-
-        <label className="field-label">
-          Category
-          <select
-            value={categoryId}
-            onChange={(event) => setCategoryId(event.target.value)}
-          >
-            {categories.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.visual.type === "icon" ? `${item.visual.value} ` : ""}
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {plateEnabled && (
-          <div className="toggle-row">
-            <span>Show License Plate Graphic</span>
-            <label className="switch">
-              <input
-                checked={showPlate}
-                onChange={(event) => setShowPlate(event.target.checked)}
-                type="checkbox"
-              />
-              <span />
-            </label>
-          </div>
-        )}
-
-        <label className="field-label">
-          Label / Name
-          <input
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-        </label>
-
-        {effectiveShowPlate && (
-          <div className="stack gap-md">
-            <label className="field-label">
-              Plate Number
-              <input
-                maxLength={7}
-                value={plateNumber}
-                onChange={(event) =>
-                  setPlateNumber(sanitizePlate(event.target.value))
-                }
-              />
+    <Modal onClose={onClose} title={initialEntry ? "Edit entry" : "New entry"}>
+      {(close) => (
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleSubmit(close);
+          }}
+        >
+          <div className="form-scroll">
+            <label className="field">
+              <span className="field-label">Category</span>
+              <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+                {categories.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
             </label>
 
-            <div className="choice-row">
-              <label className="choice-card">
-                <input
-                  checked={plateImage === "plate0.png"}
-                  onChange={() => setPlateImage("plate0.png")}
-                  type="radio"
-                />
-                <span>Plate Style 1</span>
-              </label>
-              <label className="choice-card">
-                <input
-                  checked={plateImage === "plate1.png"}
-                  onChange={() => setPlateImage("plate1.png")}
-                  type="radio"
-                />
-                <span>Plate Style 2</span>
-              </label>
-            </div>
-
-            <PlatePreview plateImage={plateImage} plateNumber={plateNumber} />
-          </div>
-        )}
-
-        <div className="stack gap-sm">
-          <div className="section-heading">Additional Fields</div>
-          {fields.map((field, index) => (
-            <div className="dynamic-row" key={index}>
+            <label className="field">
+              <span className="field-label">Label</span>
               <input
-                placeholder="Field name"
-                value={field.key}
-                onChange={(event) =>
-                  updateField(index, { key: event.target.value })
-                }
+                aria-invalid={touched && !label.trim()}
+                autoComplete="off"
+                placeholder="e.g. Car registration"
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
               />
-              <input
-                placeholder="Value"
-                value={field.value}
-                onChange={(event) =>
-                  updateField(index, { value: event.target.value })
-                }
-              />
-              <button
-                className="rm-field"
-                onClick={() => removeField(index)}
-                type="button"
-              >
-                ✕
+              {touched && !label.trim() ? <span className="field-error">Give this entry a label.</span> : null}
+            </label>
+
+            {plateEnabled ? (
+              <label className="switch-row">
+                <span>Show license plate</span>
+                <span className="switch">
+                  <input checked={showPlate} onChange={(event) => setShowPlate(event.target.checked)} type="checkbox" />
+                  <span aria-hidden />
+                </span>
+              </label>
+            ) : null}
+
+            {effectiveShowPlate ? (
+              <div className="plate-editor">
+                <label className="field">
+                  <span className="field-label">Plate number</span>
+                  <input
+                    autoCapitalize="characters"
+                    maxLength={7}
+                    value={plateNumber}
+                    onChange={(event) => setPlateNumber(sanitizePlate(event.target.value))}
+                  />
+                </label>
+                <div className="segmented" role="radiogroup" aria-label="Plate style">
+                  {(["plate0.png", "plate1.png"] as const).map((image, index) => (
+                    <label className={`segment${plateImage === image ? " active" : ""}`} key={image}>
+                      <input checked={plateImage === image} onChange={() => setPlateImage(image)} type="radio" />
+                      Style {index + 1}
+                    </label>
+                  ))}
+                </div>
+                <PlatePreview plateImage={plateImage} plateNumber={plateNumber} />
+              </div>
+            ) : null}
+
+            <div className="field">
+              <span className="field-label">Fields</span>
+              <div className="kv-list">
+                {fields.map((field, index) => (
+                  <div className="kv-row" key={index}>
+                    <input
+                      aria-label="Field name"
+                      placeholder="Name"
+                      value={field.key}
+                      onChange={(event) => updateField(index, { key: event.target.value })}
+                    />
+                    <input
+                      aria-label="Field value"
+                      autoComplete="off"
+                      placeholder="Value"
+                      value={field.value}
+                      onChange={(event) => updateField(index, { value: event.target.value })}
+                    />
+                    <button aria-label="Remove field" className="icon-btn icon-btn-sm" onClick={() => removeField(index)} type="button">
+                      <X size={16} strokeWidth={1.75} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button className="btn btn-ghost btn-sm add-field" onClick={addField} type="button">
+                <Plus aria-hidden size={16} strokeWidth={1.75} /> Add field
               </button>
             </div>
-          ))}
-          <button className="ghost-button" onClick={addField} type="button">
-            Add field
-          </button>
-        </div>
 
-        <label className="field-label">
-          Notes
-          <input
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-          />
-        </label>
+            <label className="field">
+              <span className="field-label">Notes</span>
+              <textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} />
+            </label>
+          </div>
 
-        <div className="modal-actions">
-          <button className="btn-ghost" onClick={onClose} type="button">
-            Cancel
-          </button>
-          <button
-            className="primary-button"
-            onClick={handleSubmit}
-            type="button"
-          >
-            {initialEntry ? "Save Entry" : "Create Entry"}
-          </button>
-        </div>
-      </div>
-    </div>
+          <div className="dialog-actions">
+            <button className="btn btn-secondary" onClick={close} type="button">
+              Cancel
+            </button>
+            <button className="btn btn-primary" type="submit">
+              {initialEntry ? "Save entry" : "Create entry"}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
   );
 }
