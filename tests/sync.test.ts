@@ -179,7 +179,8 @@ describe('token refresh', () => {
 
     await store.getState().start();
 
-    expect(fake.count('/files/get_metadata')).toBe(2);
+    // On open the app downloads the file; the first try gets a 401, then refresh + retry.
+    expect(fake.count('/files/download')).toBe(2);
     expect(fake.count('/oauth2/token')).toBe(1);
     expect(store.getState().phase).toBe('synced');
   });
@@ -208,13 +209,17 @@ describe('version-based sync', () => {
     vault.useVaultStore.getState().setDocument(doc(entry('e1', 'Old')));
     await store.getState().start();
     expect(store.getState().phase).toBe('synced');
-    expect(fake.count('/files/download')).toBe(0);
+    expect(fake.count('/files/download')).toBe(1); // the open-time load
+    expect(fake.count('/files/get_metadata')).toBe(0);
 
     // The PC saves a change while the phone app is in the background.
     fake.setFile(doc(entry('e1', 'Edited on PC')));
     document.dispatchEvent(new Event('visibilitychange'));
 
     await vi.waitFor(() => expect(store.getState().phase).toBe('pulled'));
+    // On focus it checks the rev first (cheap) and only then downloads.
+    expect(fake.count('/files/get_metadata')).toBe(1);
+    expect(fake.count('/files/download')).toBe(2);
     expect(vault.useVaultStore.getState().entries[0].label).toBe('Edited on PC');
     expect(JSON.parse(localStorage.getItem('myvault-dropbox-sync') ?? '{}').rev).toBe('rev2');
   });
@@ -226,7 +231,8 @@ describe('version-based sync', () => {
     const { store } = await load();
     await store.getState().start();
 
-    const ok = await store.getState().commit({ type: 'upsertEntry', entry: entry('n1', 'New') });
+    const ok = store.getState().commit({ type: 'upsertEntry', entry: entry('n1', 'New') });
+    await store.getState().whenIdle();
 
     expect(ok).toBe(true);
     const upload = fake.calls.find((call) => call.url.endsWith('/files/upload'));
@@ -244,7 +250,8 @@ describe('version-based sync', () => {
 
     // The PC adds an entry just before the phone's save reaches Dropbox.
     fake.injectConflicts.push(doc(entry('e1', 'Shared'), entry('pc', 'Added on PC')));
-    const ok = await store.getState().commit({ type: 'upsertEntry', entry: entry('phone', 'Added on phone', Date.now()) });
+    const ok = store.getState().commit({ type: 'upsertEntry', entry: entry('phone', 'Added on phone', Date.now()) });
+    await store.getState().whenIdle();
 
     expect(ok).toBe(true);
     expect(fake.count('/files/upload')).toBe(2);
@@ -252,9 +259,10 @@ describe('version-based sync', () => {
     expect(labels).toEqual(['Added on PC', 'Added on phone', 'Shared']);
     expect(vault.useVaultStore.getState().entries.map((e) => e.label).sort()).toEqual(labels);
     expect(store.getState().phase).toBe('pulled');
+    expect(store.getState().pendingIds).toEqual({});
   });
 
-  it('gives up after one retry without losing the other device’s data', async () => {
+  it('rolls back and offers Retry when the conflict cannot be resolved, keeping the other device’s data', async () => {
     fake.setFile(doc());
     syncedAt('rev1');
     signedInDevice();
@@ -262,16 +270,92 @@ describe('version-based sync', () => {
     await store.getState().start();
 
     fake.injectConflicts.push(doc(entry('pc1', 'PC 1')), doc(entry('pc1', 'PC 1'), entry('pc2', 'PC 2')));
-    const ok = await store.getState().commit({ type: 'upsertEntry', entry: entry('phone', 'Phone') });
+    store.getState().commit({ type: 'upsertEntry', entry: entry('phone', 'Phone') });
+    await store.getState().whenIdle();
 
-    expect(ok).toBe(false);
     expect(fake.count('/files/upload')).toBe(2);
     expect(fake.document?.entries.map((e) => e.label)).toEqual(['PC 1', 'PC 2']);
+    // The optimistic "Phone" entry was rolled back; the pulled PC data is shown.
     expect(vault.useVaultStore.getState().entries.map((e) => e.label)).toEqual(['PC 1']);
-    expect(store.getState().error).toMatch(/try again/);
+    const toast = store.getState().toasts.at(-1);
+    expect(toast?.tone).toBe('error');
+    expect(toast?.actionLabel).toBe('Retry');
+
+    // Retry re-applies the same edit on top of the latest Dropbox version.
+    toast?.action?.();
+    await store.getState().whenIdle();
+    expect(fake.document?.entries.map((e) => e.label).sort()).toEqual(['PC 1', 'PC 2', 'Phone']);
+  });
+});
+
+describe('optimistic updates', () => {
+  it('shows the edit immediately with a pending marker, then confirms it', async () => {
+    fake.setFile(doc(entry('e1', 'Keep')));
+    syncedAt('rev1');
+    signedInDevice();
+    const { store, vault } = await load();
+    await store.getState().start();
+
+    store.getState().commit({ type: 'upsertEntry', entry: entry('n1', 'Instant') });
+
+    // Before Dropbox answers: already in the list and marked pending.
+    expect(vault.useVaultStore.getState().entries.map((e) => e.label)).toEqual(['Keep', 'Instant']);
+    expect(store.getState().pendingIds).toEqual({ n1: 1 });
+
+    await store.getState().whenIdle();
+    expect(store.getState().pendingIds).toEqual({});
+    expect(fake.document?.entries.map((e) => e.label)).toEqual(['Keep', 'Instant']);
   });
 
-  it('is read-only offline: the edit is not applied locally', async () => {
+  it('removes a deleted item immediately and restores it if the save fails', async () => {
+    fake.setFile(doc(entry('e1', 'Survivor'), entry('e2', 'Doomed')));
+    syncedAt('rev1');
+    signedInDevice();
+    const { store, vault } = await load();
+    await store.getState().start();
+
+    const realFetch = fake.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/files/upload')) throw new TypeError('Failed to fetch');
+      return realFetch(input, init);
+    }));
+
+    store.getState().commit({ type: 'deleteEntry', id: 'e2' });
+    expect(vault.useVaultStore.getState().entries.map((e) => e.label)).toEqual(['Survivor']);
+
+    await store.getState().whenIdle();
+    expect(vault.useVaultStore.getState().entries.map((e) => e.label)).toEqual(['Survivor', 'Doomed']);
+    expect(store.getState().phase).toBe('offline');
+    expect(store.getState().toasts.at(-1)?.actionLabel).toBe('Retry');
+    expect(store.getState().pendingIds).toEqual({});
+  });
+
+  it('keeps later optimistic edits when an earlier one fails', async () => {
+    fake.setFile(doc());
+    syncedAt('rev1');
+    signedInDevice();
+    const { store, vault } = await load();
+    await store.getState().start();
+
+    let uploads = 0;
+    const realFetch = fake.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/files/upload') && ++uploads === 1) {
+        return new Response(JSON.stringify({ error_summary: 'too_many_write_operations/' }), { status: 429 });
+      }
+      return realFetch(input, init);
+    }));
+
+    store.getState().commit({ type: 'upsertEntry', entry: entry('a', 'First (fails)') });
+    store.getState().commit({ type: 'upsertEntry', entry: entry('b', 'Second (saves)') });
+    expect(vault.useVaultStore.getState().entries.map((e) => e.label)).toEqual(['First (fails)', 'Second (saves)']);
+
+    await store.getState().whenIdle();
+    expect(vault.useVaultStore.getState().entries.map((e) => e.label)).toEqual(['Second (saves)']);
+    expect(fake.document?.entries.map((e) => e.label)).toEqual(['Second (saves)']);
+  });
+
+  it('blocks edits while offline: nothing changes and a toast explains why', async () => {
     fake.setFile(doc());
     syncedAt('rev1');
     signedInDevice();
@@ -281,12 +365,52 @@ describe('version-based sync', () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new TypeError('Failed to fetch');
     }));
-    const ok = await store.getState().commit({ type: 'upsertEntry', entry: entry('n1', 'New') });
-
-    expect(ok).toBe(false);
+    await store.getState().checkForUpdates('focus');
     expect(store.getState().phase).toBe('offline');
+
+    const ok = store.getState().commit({ type: 'upsertEntry', entry: entry('n1', 'New') });
+    expect(ok).toBe(false);
     expect(vault.useVaultStore.getState().entries).toHaveLength(0);
-    expect(await store.getState().ensureCanEdit()).toBe(false);
+    expect(store.getState().ensureCanEdit()).toBe(false);
+    expect(store.getState().toasts.at(-1)?.message).toMatch(/offline/i);
+  });
+
+  it('blocks edits while signed out', async () => {
+    const { store, vault, auth } = await load();
+    vi.spyOn(auth.browserNavigation, 'assign').mockImplementation(() => undefined);
+    await store.getState().start();
+
+    expect(store.getState().commit({ type: 'upsertEntry', entry: entry('n1', 'New') })).toBe(false);
+    expect(vault.useVaultStore.getState().entries).toHaveLength(0);
+    expect(fake.count('/files/upload')).toBe(0);
+  });
+
+  it('drops an unsaved optimistic edit left over from a closed tab on the next open', async () => {
+    fake.setFile(doc(entry('e1', 'In Dropbox')));
+    syncedAt('rev1');
+    signedInDevice();
+    const { store, vault } = await load();
+    // Local cache still holds an edit that never reached Dropbox.
+    vault.useVaultStore.getState().setDocument(doc(entry('e1', 'In Dropbox'), entry('ghost', 'Never saved')));
+    await store.getState().start();
+    expect(vault.useVaultStore.getState().entries.map((e) => e.label)).toEqual(['In Dropbox']);
+    expect(store.getState().phase).toBe('synced');
+  });
+});
+
+describe('unconfigured build', () => {
+  it('shows a visible error when Sign in is tapped without an app key', async () => {
+    vi.stubEnv('VITE_DROPBOX_APP_KEY', '');
+    const { store, auth } = await load();
+    const navigate = vi.spyOn(auth.browserNavigation, 'assign').mockImplementation(() => undefined);
+    await store.getState().start();
+    await store.getState().signIn();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(store.getState().phase).toBe('unconfigured');
+    expect(store.getState().error).toMatch(/app key is missing/);
+    expect(store.getState().toasts.at(-1)?.tone).toBe('error');
+    vi.unstubAllEnvs();
   });
 });
 
