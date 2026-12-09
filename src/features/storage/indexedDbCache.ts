@@ -12,7 +12,7 @@ interface CachedVaultRecord {
 }
 
 export function getLocalCachePlan() {
-  return 'Bootstrap from IndexedDB immediately, then reconcile once the Drive file is fetched.';
+  return 'Bootstrap from IndexedDB immediately, then reconcile once the Dropbox file is fetched.';
 }
 
 function openCacheDatabase(): Promise<IDBDatabase> {
