@@ -2,18 +2,16 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { writeCachedVaultDocument } from '../../storage/indexedDbCache';
 import { seedDocument } from '../seed';
-import type { VaultCategory, VaultDocument, VaultEntry } from '../types';
+import type { VaultDocument } from '../types';
 
 interface VaultState extends VaultDocument {
   getDocument: () => VaultDocument;
   setDocument: (document: VaultDocument) => void;
-  upsertCategory: (category: VaultCategory) => void;
-  deleteCategory: (categoryId: string) => void;
-  upsertEntry: (entry: VaultEntry) => void;
-  deleteEntry: (entryId: string) => void;
   resetToSeed: () => void;
 }
 
+// Edits go through useSyncStore.commit(), which writes to Dropbox first and only
+// then updates this local cache, so Dropbox stays the single source of truth.
 export const useVaultStore = create<VaultState>()(
   persist(
     (set, get) => ({
@@ -24,27 +22,6 @@ export const useVaultStore = create<VaultState>()(
         entries: get().entries,
       }),
       setDocument: (document) => set(document),
-      upsertCategory: (category) =>
-        set((state) => ({
-          categories: state.categories.some((item) => item.id === category.id)
-            ? state.categories.map((item) => (item.id === category.id ? category : item))
-            : [...state.categories, category],
-        })),
-      deleteCategory: (categoryId) =>
-        set((state) => ({
-          categories: state.categories.filter((item) => item.id !== categoryId),
-          entries: state.entries.filter((item) => item.categoryId !== categoryId),
-        })),
-      upsertEntry: (entry) =>
-        set((state) => ({
-          entries: state.entries.some((item) => item.id === entry.id)
-            ? state.entries.map((item) => (item.id === entry.id ? entry : item))
-            : [...state.entries, entry],
-        })),
-      deleteEntry: (entryId) =>
-        set((state) => ({
-          entries: state.entries.filter((item) => item.id !== entryId),
-        })),
       resetToSeed: () => set(seedDocument),
     }),
     {

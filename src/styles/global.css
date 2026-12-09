@@ -1426,3 +1426,32 @@ input {
     width: 100%;
   }
 }
+
+/* Dropbox sync status */
+.sync-pill {
+  justify-self: start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sync-pill-synced {
+  color: #1f8a4c;
+  border-color: rgba(31, 138, 76, 0.35);
+}
+
+.sync-pill-pulled,
+.sync-pill-syncing {
+  color: var(--accent);
+  border-color: var(--accent-soft);
+}
+
+.sync-pill-offline,
+.sync-pill-error {
+  color: var(--danger);
+  border-color: var(--danger);
+}

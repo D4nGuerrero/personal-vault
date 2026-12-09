@@ -1,12 +1,12 @@
 # MyVault License Plates
 
-A React + Vite app for managing a personal vault of license plate information and related records, with Google Drive sync and IndexedDB local caching.
+A React + Vite app for managing a personal vault of license plate information and related records, with Dropbox sync (no backend) and IndexedDB local caching.
 
 ## Features
 
 - Create and manage categories and entries
 - Preview plate-style entries with bundled plate assets
-- Sync vault data to a JSON file in Google Drive
+- Sync vault data to a JSON file in Dropbox (App folder), with version-checked writes
 - Restore quickly from browser-local IndexedDB cache
 - Static-build friendly setup for GitHub Pages
 
@@ -37,26 +37,42 @@ npm run preview
 npm run lint
 ```
 
+## Dropbox setup
+
+1. Create an app at https://www.dropbox.com/developers/apps: **Scoped access**, **App folder**.
+2. Permissions tab: tick `files.metadata.read`, `files.content.read`, `files.content.write` (plus the default `account_info.read`), then **Submit**.
+3. Settings tab > OAuth 2 > Redirect URIs: add `https://dannyg.dev/personal-vault/` and `http://localhost:5173/personal-vault/`. Leave "Allow public clients (Implicit Grant & PKCE)" set to **Allow**.
+4. Copy the **App key** (never the app secret; it is not used).
+
 ## Environment variables
 
 Create a local `.env` file:
 
 ```bash
-VITE_GOOGLE_CLIENT_ID=your_google_oauth_client_id
-VITE_GOOGLE_API_KEY=your_google_api_key
+VITE_DROPBOX_APP_KEY=your_dropbox_app_key
 ```
 
-`.env.example` is committed as the template. Your real `.env` should stay untracked.
+For the GitHub Pages build, add a repository **variable** (not a secret) named `DROPBOX_APP_KEY`
+under Settings > Secrets and variables > Actions > Variables. The app key is public: it ships in the browser bundle.
 
-## Important note about secrets
+## How sync works
 
-This app reads Google values from `import.meta.env`, which means they are compiled into the frontend build and visible to users in the browser. That means:
+- Sign-in is OAuth 2 + PKCE with a full-page redirect (no popups, no client secret). `token_access_type=offline`
+  gives a long-lived refresh token stored on the device, so you stay signed in; access tokens refresh silently.
+- Dropbox is the single source of truth. Editing requires being signed in; signed out (or offline) the app shows
+  the local cache read-only.
+- On open and whenever the app comes back into view, it compares the Dropbox file `rev` with the last synced `rev`
+  and pulls if it changed.
+- Saves use `files/upload` with `mode: update` + the last-known `rev`. If another device saved first, Dropbox rejects
+  the write; the app pulls, re-applies the edit (per item by id/`updatedAt`), and retries once.
+- First connect: if Dropbox has no vault yet, the local vault is uploaded. If both exist and differ, the Dropbox
+  version is kept and the local copy is saved to `/backups/` in the app folder (and in this browser).
 
-- `VITE_GOOGLE_CLIENT_ID` is public client configuration
-- `VITE_GOOGLE_API_KEY` should also be treated as public for this frontend app
-- GitHub Secrets are fine for build-time injection, but they do not make `VITE_` values private after deployment
+## Tests
 
-If you use these values in production, protect them in Google Cloud with strict HTTP referrer restrictions for your local dev origin and your GitHub Pages domain.
+```bash
+npm test
+```
 
 ## GitHub Pages deployment
 
@@ -77,10 +93,9 @@ Then publish the contents of `dist/` with your preferred GitHub Pages workflow.
 
 ## App behavior
 
-- The source of truth is a vault JSON document
-- Google Drive stores the remote JSON copy
-- IndexedDB stores the latest local cached copy for faster reloads
-- If the user is not signed in, editing stays gated behind Drive connection
+- The source of truth is a vault JSON document (`myvault-data.json` in the Dropbox app folder)
+- IndexedDB/localStorage store the latest local cached copy for faster reloads and read-only viewing
+- If the user is not signed in, editing stays gated behind the Dropbox connection
 
 The seeded categories currently include:
 
@@ -95,7 +110,7 @@ src/
   components/    Shared UI pieces
   features/
     categories/  Category UI
-    drive/       Google Drive sync logic
+    sync/        Dropbox auth (PKCE) and version-checked sync
     entries/     Entry UI
     storage/     IndexedDB cache
     vault/       Core vault types, seed data, store, and views

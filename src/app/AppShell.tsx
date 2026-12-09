@@ -1,15 +1,15 @@
 import { useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
-import { useDriveSyncStore } from '../features/drive/store/useDriveSyncStore';
+import { useSyncStore } from '../features/sync/useSyncStore';
 
 export function AppShell() {
-  const initialize = useDriveSyncStore((state) => state.initialize);
-  const hydrateFromCache = useDriveSyncStore((state) => state.hydrateFromCache);
+  const start = useSyncStore((state) => state.start);
 
   useEffect(() => {
-    void initialize();
-    void hydrateFromCache();
-  }, [hydrateFromCache, initialize]);
+    // Loads the local cache, finishes a Dropbox redirect if there is one, and
+    // pulls newer data when already signed in. It never starts a sign-in.
+    void start();
+  }, [start]);
 
   return (
     <main className="app-frame">

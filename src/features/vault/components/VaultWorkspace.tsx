@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Sidebar } from "../../../components/layout/Sidebar";
-import { useDriveSyncStore } from "../../drive/store/useDriveSyncStore";
+import { useSyncStore } from "../../sync/useSyncStore";
 import { CategoryModal } from "../../categories/components/CategoryModal";
 import { EntryModal } from "../../entries/components/EntryModal";
 import { useVaultStore } from "../store/useVaultStore";
@@ -23,14 +23,8 @@ type DeleteTarget =
 export function VaultWorkspace() {
   const categories = useVaultStore((state) => state.categories);
   const entries = useVaultStore((state) => state.entries);
-  const upsertCategory = useVaultStore((state) => state.upsertCategory);
-  const deleteCategory = useVaultStore((state) => state.deleteCategory);
-  const upsertEntry = useVaultStore((state) => state.upsertEntry);
-  const deleteEntry = useVaultStore((state) => state.deleteEntry);
-  const isDriveSignedIn = useDriveSyncStore((state) => state.isSignedIn);
-  const driveStatus = useDriveSyncStore((state) => state.status);
-  const pushToDrive = useDriveSyncStore((state) => state.pushToDrive);
-  const signIn = useDriveSyncStore((state) => state.signIn);
+  const commit = useSyncStore((state) => state.commit);
+  const ensureCanEdit = useSyncStore((state) => state.ensureCanEdit);
 
   const [activeCategoryId, setActiveCategoryId] = useState<string>("all");
   const [query, setQuery] = useState("");
@@ -58,74 +52,67 @@ export function VaultWorkspace() {
   const activeCategory =
     activeCategoryId === "all" ? undefined : categoryMap.get(activeCategoryId);
 
-  async function ensureDriveWriteAccess() {
-    if (useDriveSyncStore.getState().isSignedIn) return true;
-    await signIn();
-    return useDriveSyncStore.getState().isSignedIn;
-  }
-
-  async function syncToDriveAfterMutation() {
-    if (!isDriveSignedIn) return;
-    await pushToDrive();
+  // Edits require a Dropbox sign-in so Dropbox stays the single source of truth.
+  // ensureCanEdit() pulls the latest version first; signed out it starts the
+  // (tap-initiated) Dropbox redirect instead.
+  async function ensureWriteAccess() {
+    return await ensureCanEdit();
   }
 
   async function handleSaveEntry(nextEntry: VaultEntry) {
-    const canWrite = await ensureDriveWriteAccess();
-    if (!canWrite) return;
-
-    upsertEntry({
-      ...nextEntry,
-      id: nextEntry.id || createId("entry"),
+    const now = Date.now();
+    const saved = await commit({
+      type: "upsertEntry",
+      entry: { ...nextEntry, id: nextEntry.id || createId("entry"), updatedAt: now },
     });
-    setEntryModal(null);
-    await syncToDriveAfterMutation();
+    // Keep the form open on failure so nothing typed is lost.
+    if (saved) setEntryModal(null);
   }
 
   async function handleSaveCategory(nextCategory: VaultCategory) {
-    const canWrite = await ensureDriveWriteAccess();
-    if (!canWrite) return;
-
-    upsertCategory({
-      ...nextCategory,
-      id: nextCategory.id || createId("category"),
+    const saved = await commit({
+      type: "upsertCategory",
+      category: {
+        ...nextCategory,
+        id: nextCategory.id || createId("category"),
+        updatedAt: Date.now(),
+      },
     });
-    setCategoryModal(undefined);
-    await syncToDriveAfterMutation();
+    if (saved) setCategoryModal(undefined);
   }
 
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
-    const canWrite = await ensureDriveWriteAccess();
-    if (!canWrite) return;
-
-    if (deleteTarget.kind === "entry") {
-      deleteEntry(deleteTarget.id);
-    } else {
-      if (activeCategoryId === deleteTarget.id) setActiveCategoryId("all");
-      deleteCategory(deleteTarget.id);
+    const saved = await commit(
+      deleteTarget.kind === "entry"
+        ? { type: "deleteEntry", id: deleteTarget.id }
+        : { type: "deleteCategory", id: deleteTarget.id },
+    );
+    if (!saved) return;
+    if (deleteTarget.kind === "category" && activeCategoryId === deleteTarget.id) {
+      setActiveCategoryId("all");
     }
     setDeleteTarget(null);
-    await syncToDriveAfterMutation();
   }
 
   return (
     <div className="vault-layout">
       <Sidebar
         activeCategoryId={activeCategoryId}
-        cacheModeLabel="Viewing cached local data. Sign in when you want to add, edit, delete, or sync."
+        cacheModeLabel="Viewing this device’s cached copy (read-only). Sign in to Dropbox to add, edit, or delete."
         onDeleteCategory={async (categoryId, label) => {
-          const canWrite = await ensureDriveWriteAccess();
+          const canWrite = await ensureWriteAccess();
           if (!canWrite) return;
           setDeleteTarget({ kind: "category", id: categoryId, label });
         }}
         onEditCategory={async (categoryId) => {
-          const canWrite = await ensureDriveWriteAccess();
+          const canWrite = await ensureWriteAccess();
           if (!canWrite) return;
           const category = categories.find((item) => item.id === categoryId);
           if (category) setCategoryModal(category);
         }}
         onNewCategory={async () => {
-          const canWrite = await ensureDriveWriteAccess();
+          const canWrite = await ensureWriteAccess();
           if (!canWrite) return;
           setCategoryModal(null);
         }}
@@ -161,7 +148,7 @@ export function VaultWorkspace() {
               <button
                 className="primary-button"
                 onClick={async () => {
-                  const canWrite = await ensureDriveWriteAccess();
+                  const canWrite = await ensureWriteAccess();
                   if (!canWrite) return;
                   setEntryModal({ mode: "create" });
                 }}
@@ -198,7 +185,7 @@ export function VaultWorkspace() {
                       <div className="entry-actions">
                         <button
                           onClick={async () => {
-                            const canWrite = await ensureDriveWriteAccess();
+                            const canWrite = await ensureWriteAccess();
                             if (!canWrite) return;
                             setEntryModal({ mode: "edit", entry });
                           }}
@@ -208,7 +195,7 @@ export function VaultWorkspace() {
                         </button>
                         <button
                           onClick={async () => {
-                            const canWrite = await ensureDriveWriteAccess();
+                            const canWrite = await ensureWriteAccess();
                             if (!canWrite) return;
                             setDeleteTarget({
                               kind: "entry",
