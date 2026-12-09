@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { useDriveSyncStore } from "../../features/drive/store/useDriveSyncStore";
+import { useSyncStore, type SyncPhase } from "../../features/sync/useSyncStore";
 import { useVaultStore } from "../../features/vault/store/useVaultStore";
 import { getCategoryVisualNode } from "../../features/vault/utils";
+
+const SYNC_LABELS: Record<SyncPhase, string> = {
+  unconfigured: "Sync not set up",
+  "signed-out": "Read-only",
+  syncing: "Syncing…",
+  synced: "✓ Synced",
+  pulled: "↓ Newer version pulled",
+  offline: "Offline · read-only",
+  error: "⚠ Sync problem",
+};
 
 interface SidebarProps {
   activeCategoryId?: string;
@@ -24,15 +34,18 @@ export function Sidebar({
 }: SidebarProps) {
   const categories = useVaultStore((state) => state.categories);
   const entries = useVaultStore((state) => state.entries);
-  const isConfigured = useDriveSyncStore((state) => state.isConfigured);
-  const isSignedIn = useDriveSyncStore((state) => state.isSignedIn);
-  const isBusy = useDriveSyncStore((state) => state.isBusy);
-  const status = useDriveSyncStore((state) => state.status);
-  const error = useDriveSyncStore((state) => state.error);
-  const fileName = useDriveSyncStore((state) => state.fileName);
-  const userProfile = useDriveSyncStore((state) => state.userProfile);
-  const signIn = useDriveSyncStore((state) => state.signIn);
-  const signOut = useDriveSyncStore((state) => state.signOut);
+  const isConfigured = useSyncStore((state) => state.isConfigured);
+  const isSignedIn = useSyncStore((state) => state.isSignedIn);
+  const phase = useSyncStore((state) => state.phase);
+  const message = useSyncStore((state) => state.message);
+  const error = useSyncStore((state) => state.error);
+  const accountName = useSyncStore((state) => state.accountName);
+  const accountEmail = useSyncStore((state) => state.accountEmail);
+  const lastSyncedAt = useSyncStore((state) => state.lastSyncedAt);
+  const signIn = useSyncStore((state) => state.signIn);
+  const signOut = useSyncStore((state) => state.signOut);
+  const checkForUpdates = useSyncStore((state) => state.checkForUpdates);
+  const isBusy = phase === "syncing";
   const [openCategoryMenuId, setOpenCategoryMenuId] = useState<string | null>(
     null,
   );
@@ -177,11 +190,18 @@ export function Sidebar({
       <div className="sidebar-drive">
         <div className="sidebar-drive-header">
           <strong>
-            {isSignedIn
-              ? "Google Drive connected"
-              : "Local cache mode"}
+            {isSignedIn ? "Dropbox connected" : "Read-only (signed out)"}
           </strong>
-          <span>{isSignedIn ? (fileName ? `File: ${fileName}` : status) : (cacheModeLabel ?? status)}</span>
+          <span
+            className={`sync-pill sync-pill-${isSignedIn ? phase : "signed-out"}`}
+            data-testid="sync-status"
+          >
+            {SYNC_LABELS[isSignedIn ? phase : "signed-out"]}
+          </span>
+          <span>{isSignedIn ? message : (cacheModeLabel ?? message)}</span>
+          {lastSyncedAt ? (
+            <span>Last synced {new Date(lastSyncedAt).toLocaleString()}</span>
+          ) : null}
         </div>
 
         {error ? <p className="sidebar-drive-error">{error}</p> : null}
@@ -194,31 +214,31 @@ export function Sidebar({
               onClick={() => void signIn()}
               type="button"
             >
-              {isBusy ? "Connecting..." : "Sign In to Google"}
+              {isBusy ? "Opening Dropbox..." : "Sign In with Dropbox"}
             </button>
           ) : (
             <>
               <div className="sidebar-user-card">
-                {userProfile?.picture ? (
-                  <img
-                    alt={userProfile.name}
-                    className="sidebar-user-avatar"
-                    src={userProfile.picture}
-                  />
-                ) : (
-                  <div className="sidebar-user-avatar sidebar-user-avatar-fallback">
-                    {userProfile?.name?.slice(0, 1).toUpperCase() ?? "G"}
-                  </div>
-                )}
+                <div className="sidebar-user-avatar sidebar-user-avatar-fallback">
+                  {accountName?.slice(0, 1).toUpperCase() ?? "D"}
+                </div>
                 <div className="sidebar-user-meta">
-                  <strong>{userProfile?.name ?? "Google account"}</strong>
-                  <span>{userProfile?.email ?? "Signed in"}</span>
+                  <strong>{accountName ?? "Dropbox account"}</strong>
+                  <span>{accountEmail || "Signed in"}</span>
                 </div>
               </div>
               <button
                 className="ghost-button"
                 disabled={isBusy}
-                onClick={signOut}
+                onClick={() => void checkForUpdates("manual")}
+                type="button"
+              >
+                Sync Now
+              </button>
+              <button
+                className="ghost-button"
+                disabled={isBusy}
+                onClick={() => void signOut()}
                 type="button"
               >
                 Sign Out
@@ -229,8 +249,7 @@ export function Sidebar({
 
         {!isConfigured ? (
           <p className="sidebar-drive-help">
-            Add <code>VITE_GOOGLE_CLIENT_ID</code> and{" "}
-            <code>VITE_GOOGLE_API_KEY</code> to enable sync.
+            Add <code>VITE_DROPBOX_APP_KEY</code> to enable Dropbox sync.
           </p>
         ) : null}
       </div>
