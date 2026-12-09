@@ -11,11 +11,5 @@ export function AppShell() {
     void start();
   }, [start]);
 
-  return (
-    <main className="app-frame">
-      <div className="app-content-shell">
-        <Outlet />
-      </div>
-    </main>
-  );
+  return <Outlet />;
 }
