@@ -29,11 +29,14 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Test
+        run: npm test
       - name: Build
         run: npm run build
         env:
-          VITE_GOOGLE_API_KEY: ${{ secrets.VITE_GOOGLE_API_KEY }}
-          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          # Dropbox app key is public (it ships in the browser bundle), so it is a
+          # repository *variable*, not a secret: Settings > Secrets and variables > Actions > Variables.
+          VITE_DROPBOX_APP_KEY: ${{ vars.DROPBOX_APP_KEY }}
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
